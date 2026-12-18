@@ -613,8 +613,15 @@
     function unmountPage(idx) {
       const p = state.pages[idx];
       if (!p) return;
-      if (p.imgEl && p.imgEl.getAttribute('src')) {
-        p.imgEl.removeAttribute('src');
+      if (p.imgEl) {
+        p.imgEl.classList.add('opacity-0', 'invisible');
+        p.imgEl.classList.remove('opacity-100');
+        if (p.imgEl.getAttribute('src')) {
+          p.imgEl.removeAttribute('src');
+        }
+      }
+      if (p.placeholderEl) {
+        p.placeholderEl.classList.remove('hidden');
       }
       if (p.url) {
         try { URL.revokeObjectURL(p.url); } catch (e) {}
@@ -678,21 +685,26 @@
             return;
           }
           p.url = url;
-          p.imgEl.onload = () => {
-            if (sessionId !== state.pdfSessionId || !p.imgEl || p.url !== url) return;
-            const nw = p.imgEl.naturalWidth || 1;
-            const nh = p.imgEl.naturalHeight || 1;
-            p.aspectRatio = nw / nh;
-            if (p.slotEl) {
-              p.slotEl.style.aspectRatio = `${nw} / ${nh}`;
-            }
-            p.rendered = true;
-            p.loading = false;
-          };
-          p.imgEl.onerror = () => {
-            p.loading = false;
-          };
-          p.imgEl.src = url;
+          await new Promise((resolve) => {
+            p.imgEl.onload = () => {
+              if (sessionId !== state.pdfSessionId || !p.imgEl || p.url !== url) { resolve(); return; }
+              const nw = p.imgEl.naturalWidth || 1;
+              const nh = p.imgEl.naturalHeight || 1;
+              p.aspectRatio = nw / nh;
+              if (p.slotEl) p.slotEl.style.aspectRatio = `${nw} / ${nh}`;
+              p.imgEl.classList.remove('opacity-0', 'invisible');
+              p.imgEl.classList.add('opacity-100');
+              if (p.placeholderEl) p.placeholderEl.classList.add('hidden');
+              p.rendered = true;
+              p.loading = false;
+              resolve();
+            };
+            p.imgEl.onerror = () => {
+              p.loading = false;
+              resolve();
+            };
+            p.imgEl.src = url;
+          });
         } else if (p.kind === 'pdf' && state.pdfDoc) {
           const { blob, ratio } = await renderPdfPageToBlob(state.pdfDoc, p.pageNum);
           if (sessionId !== state.pdfSessionId || !isIndexInWindow(idx, state.currentPageIdx)) {
@@ -702,18 +714,23 @@
           const url = URL.createObjectURL(blob);
           p.url = url;
           p.aspectRatio = ratio;
-          if (p.slotEl) {
-            p.slotEl.style.aspectRatio = `${ratio}`;
-          }
-          p.imgEl.onload = () => {
-            if (sessionId !== state.pdfSessionId || !p.imgEl || p.url !== url) return;
-            p.rendered = true;
-            p.loading = false;
-          };
-          p.imgEl.onerror = () => {
-            p.loading = false;
-          };
-          p.imgEl.src = url;
+          if (p.slotEl) p.slotEl.style.aspectRatio = `${ratio}`;
+          await new Promise((resolve) => {
+            p.imgEl.onload = () => {
+              if (sessionId !== state.pdfSessionId || !p.imgEl || p.url !== url) { resolve(); return; }
+              p.imgEl.classList.remove('opacity-0', 'invisible');
+              p.imgEl.classList.add('opacity-100');
+              if (p.placeholderEl) p.placeholderEl.classList.add('hidden');
+              p.rendered = true;
+              p.loading = false;
+              resolve();
+            };
+            p.imgEl.onerror = () => {
+              p.loading = false;
+              resolve();
+            };
+            p.imgEl.src = url;
+          });
         }
       } catch (err) {
         p.loading = false;
@@ -753,19 +770,30 @@
 
       state.pages.forEach((p, idx) => {
         const slot = document.createElement('div');
-        slot.className = 'relative w-full bg-[#091526] overflow-hidden'; slot.style.backgroundColor = '#091526';
+        slot.className = 'relative w-full bg-[#091526] overflow-hidden';
+        slot.style.backgroundColor = '#091526';
         slot.style.aspectRatio = `${p.aspectRatio || 0.72}`;
         slot.dataset.pageIdx = String(idx);
 
-        const img = document.createElement('img');
-        img.alt = `Halaman ${idx + 1}`;
-        img.decoding = 'async';
-        img.className = 'block w-full h-full object-contain select-none pointer-events-none';
+        // Subtle placeholder while loading (prevents broken-image icon & alt text flash)
+        const placeholder = document.createElement('div');
+        placeholder.className = 'absolute inset-0 flex flex-col items-center justify-center gap-2 text-sky-300/45 select-none pointer-events-none';
+        placeholder.innerHTML = `
+          <div class="w-5 h-5 rounded-full border-2 border-sky-400/25 border-t-[#ffd97d]/80 animate-spin"></div>
+          <span class="text-[11px] font-mono tracking-wide text-sky-200/45">Halaman ${idx + 1}</span>
+        `;
 
+        const img = document.createElement('img');
+        img.alt = '';
+        img.decoding = 'async';
+        img.className = 'block w-full h-full object-contain select-none pointer-events-none opacity-0 invisible transition-opacity duration-200';
+
+        slot.appendChild(placeholder);
         slot.appendChild(img);
         el.pagesContainer.appendChild(slot);
         p.slotEl = slot;
         p.imgEl = img;
+        p.placeholderEl = placeholder;
       });
     }
 
@@ -798,6 +826,10 @@
       el.viewport.scrollLeft = 0;
       window.scrollTo(0, 0);
 
+      // Siapkan halaman 1 terlebih dahulu agar langsung tampil tanpa jeda kosong
+      if (state.pages.length) {
+        await mountPage(0, state.pdfSessionId);
+      }
       syncPageWindow(0);
       updatePageIndicator();
     }
