@@ -7,6 +7,9 @@
   <meta name="theme-color" content="#07111f" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
@@ -201,7 +204,7 @@
       <!-- Scrollable Viewport -->
       <div id="viewport" class="viewport-frame flex-1 min-h-0 overflow-auto flex justify-center items-center p-2.5 sm:p-6 relative z-10">
         <!-- Empty Dropzone (Cathedral Glass Card) -->
-        <div id="dropzone" class="cathedral-arch m-auto max-w-md w-full rounded-[24px] p-6 sm:p-9 text-center backdrop-blur-xl transition-all duration-300 cursor-pointer relative overflow-hidden">
+        <div id="dropzone" class="cathedral-arch m-auto -translate-y-12 sm:-translate-y-4 max-w-md w-full rounded-[24px] p-6 sm:p-9 text-center backdrop-blur-xl transition-all duration-300 cursor-pointer relative overflow-hidden">
           <!-- Flowing sword-vine tendrils inside dropzone -->
           <div class="dropzone-inner-frame"></div>
           <svg class="dz-svg-corner dz-tl" viewBox="0 0 64 64" fill="none">
@@ -1235,6 +1238,12 @@
     window.addEventListener('orientationchange', handleAutoFitResize, { passive: true });
 
     // Initialize
+    // Register PWA Service Worker
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      });
+    }
     if (window.lucide) lucide.createIcons();
   </script>
 </body>
