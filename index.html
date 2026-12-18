@@ -46,7 +46,7 @@
             <i data-lucide="image-plus" class="w-7 h-7"></i>
           </div>
           <h2 class="text-base font-semibold text-white mb-1">FaGra Reader</h2>
-          <p class="text-xs text-zinc-400 mb-4 leading-relaxed">Seret & lepas hingga <b>300 gambar</b> (PNG, JPG, WEBP) atau file <b>.PDF / .ZIP / .RAR</b> (maks. 300 halaman) ke sini, atau klik untuk memilih file.</p>
+          <p class="text-xs text-zinc-400 mb-4 leading-relaxed">Seret & lepas hingga <b>1000 gambar</b> (PNG, JPG, WEBP) atau file <b>.PDF / .ZIP / .RAR</b> (maks. 1000 halaman) ke sini, atau klik untuk memilih file.</p>
           <div class="flex flex-wrap justify-center gap-2">
             <span class="px-3 py-1.5 rounded-lg bg-pink-500 hover:bg-pink-400 text-white text-xs font-medium">Upload File</span>
           </div>
@@ -105,6 +105,14 @@
         </button>
       </form>
     </div>
+
+    <div class="w-px h-5 bg-white/15"></div>
+
+    <button id="btnAutoFit" type="button" aria-label="Fit ke Layar"
+      class="inline-flex items-center justify-center p-1.5 rounded bg-zinc-800/80 hover:bg-zinc-700 text-emerald-300 border border-zinc-700 hover:border-emerald-400/50 transition cursor-pointer"
+      title="Fit ke Layar">
+      <i data-lucide="maximize-2" class="w-4 h-4"></i>
+    </button>
   </div>
 
   <!-- Toast Notification -->
@@ -117,7 +125,7 @@
     // =========================================================================
     // 1. APPLICATION STATE
     // =========================================================================
-    const MAX_PAGES = 300;
+    const MAX_PAGES = 1000;
     const state = {
       segments: [], // [{ x, y, w, h, img, src, pageIdx }] slices of manga pages
       loadedImages: [],
@@ -127,7 +135,8 @@
       image: null,
       imageWidth: 0,
       imageHeight: 0,
-      zoom: 1
+      zoom: 1,
+      autoFit: true
     };
 
     // DOM Elements
@@ -139,6 +148,7 @@
       pagesContainer: document.getElementById('pagesContainer'),
       floatingControlBar: document.getElementById('floatingControlBar'),
       btnAutoScroll: document.getElementById('btnAutoScroll'),
+      btnAutoFit: document.getElementById('btnAutoFit'),
       btnSpeedSlow: document.getElementById('btnSpeedSlow'),
       btnSpeedMedium: document.getElementById('btnSpeedMedium'),
       btnSpeedFast: document.getElementById('btnSpeedFast'),
@@ -516,9 +526,9 @@
       updatePageIndicator();
     }
 
-    function fitZoomToViewport() {
+    function fitZoomToViewport(silent = false) {
       if (!state.image) {
-        showToast('Upload gambar manga terlebih dahulu.', 'info');
+        if (!silent) showToast('Upload file terlebih dahulu.', 'info');
         return;
       }
       const pad = window.innerWidth < 640 ? 12 : 48;
@@ -794,6 +804,31 @@
         showToast(`Kecepatan scroll: ${labels[autoScroll.speed]}`, 'info');
       });
     });
+
+    // =========================================================================
+    // 6. AUTO FIT
+    // =========================================================================
+    el.btnAutoFit.addEventListener('click', () => {
+      state.autoFit = true;
+      if (!state.image) {
+        showToast('Upload file terlebih dahulu.', 'info');
+        return;
+      }
+      fitZoomToViewport(true);
+      showToast('Halaman disesuaikan ke layar (Fit).', 'info');
+    });
+
+    let autoFitResizeTimer = null;
+    function handleAutoFitResize() {
+      if (!state.autoFit || !state.image) return;
+      clearTimeout(autoFitResizeTimer);
+      autoFitResizeTimer = setTimeout(() => {
+        fitZoomToViewport(true);
+      }, 120);
+    }
+
+    window.addEventListener('resize', handleAutoFitResize, { passive: true });
+    window.addEventListener('orientationchange', handleAutoFitResize, { passive: true });
 
     // Initialize
     if (window.lucide) lucide.createIcons();
