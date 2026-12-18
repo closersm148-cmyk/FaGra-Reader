@@ -1,0 +1,802 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FaGra Reader</title>
+  <meta name="theme-color" content="#0d0f13" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background-color: #0d0f13;
+      color: #f4f4f5;
+    }
+    .canvas-bg {
+      background-image: radial-gradient(rgba(110, 231, 183, 0.12) 1px, transparent 1px);
+      background-size: 20px 20px;
+    }
+    /* Custom scrollbar */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #18181b; }
+    ::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #52525b; }
+  </style>
+</head>
+<body class="h-[100dvh] overflow-hidden flex flex-col bg-[#0d0f13] text-zinc-100 select-none relative">
+  <input id="fileInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,.pdf,.zip,.rar,.cbz,.cbr" multiple class="hidden" />
+
+  <!-- Main Workspace -->
+  <main class="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
+    <!-- Canvas Area -->
+    <section class="flex-1 min-h-0 flex flex-col relative canvas-bg overflow-hidden">
+      <!-- Scrollable Viewport -->
+      <div id="viewport" class="flex-1 min-h-0 overflow-auto flex justify-start items-start p-1.5 sm:p-6 relative">
+        <!-- Empty Dropzone -->
+        <div id="dropzone" class="m-auto max-w-md w-full border-2 border-dashed border-emerald-500/30 hover:border-pink-400 rounded-2xl p-5 sm:p-8 text-center bg-[#14171f]/80 backdrop-blur-sm transition cursor-pointer">
+          <div class="w-14 h-14 rounded-2xl bg-pink-500/15 text-pink-400 border border-pink-400/30 flex items-center justify-center mx-auto mb-4">
+            <i data-lucide="image-plus" class="w-7 h-7"></i>
+          </div>
+          <h2 class="text-base font-semibold text-white mb-1">FaGra Reader</h2>
+          <p class="text-xs text-zinc-400 mb-4 leading-relaxed">Seret & lepas hingga <b>300 gambar</b> (PNG, JPG, WEBP) atau file <b>.PDF / .ZIP / .RAR</b> (maks. 300 halaman) ke sini, atau klik untuk memilih file.</p>
+          <div class="flex flex-wrap justify-center gap-2">
+            <span class="px-3 py-1.5 rounded-lg bg-pink-500 hover:bg-pink-400 text-white text-xs font-medium">Upload File</span>
+          </div>
+        </div>
+
+        <!-- Manga Pages Container -->
+        <div id="canvasWrapper" class="hidden relative mx-auto shadow-2xl shadow-black/70 border border-zinc-800 bg-[#0d0f13] origin-top-left cursor-default transition-transform duration-200 ease-out">
+          <div id="pagesContainer" class="w-full h-full flex flex-col pointer-events-none"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Floating Bottom-Center Control Bar (Icon Only: Auto Scroll & Speed) -->
+  <div id="floatingControlBar"
+    class="fixed bottom-3 sm:bottom-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 rounded-lg bg-zinc-950/60 backdrop-blur-md border border-white/15 shadow-2xl">
+    <button id="btnAutoScroll" type="button" aria-pressed="false" aria-label="Auto Scroll"
+      class="inline-flex items-center justify-center p-1.5 rounded bg-zinc-800/80 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 transition cursor-pointer"
+      title="Auto Scroll (Mulai/Berhenti)">
+      <i id="autoScrollIcon" data-lucide="play" class="w-4 h-4"></i>
+    </button>
+
+    <div class="w-px h-5 bg-white/15"></div>
+
+    <button id="btnSpeedSlow" type="button" data-speed="slow" aria-pressed="false" aria-label="Kecepatan Lambat"
+      class="speed-btn inline-flex items-center justify-center p-1.5 rounded bg-zinc-800/80 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 transition cursor-pointer"
+      title="Lambat">
+      <i data-lucide="snail" class="w-4 h-4"></i>
+    </button>
+
+    <button id="btnSpeedMedium" type="button" data-speed="medium" aria-pressed="true" aria-label="Kecepatan Sedang"
+      class="speed-btn inline-flex items-center justify-center p-1.5 rounded bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-400/50 transition cursor-pointer"
+      title="Sedang">
+      <i data-lucide="person-standing" class="w-4 h-4"></i>
+    </button>
+
+    <button id="btnSpeedFast" type="button" data-speed="fast" aria-pressed="false" aria-label="Kecepatan Cepat"
+      class="speed-btn inline-flex items-center justify-center p-1.5 rounded bg-zinc-800/80 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 transition cursor-pointer"
+      title="Cepat">
+      <i data-lucide="zap" class="w-4 h-4"></i>
+    </button>
+
+    <div id="pageIndicatorWrap" class="flex items-center gap-1.5 relative">
+      <div class="w-px h-5 bg-white/15"></div>
+      <button id="pageIndicator" type="button"
+        class="px-2 py-1 rounded bg-zinc-900/90 hover:bg-zinc-800 border border-emerald-500/30 hover:border-emerald-400/60 text-[11px] sm:text-xs font-mono text-emerald-300 whitespace-nowrap transition cursor-pointer"
+        title="Ketuk untuk lompat ke halaman">0/0</button>
+      <form id="jumpPagePopover" class="hidden absolute bottom-full mb-2.5 right-0 items-center gap-1.5 px-2.5 py-2 rounded-xl bg-zinc-950/95 backdrop-blur-md border border-white/15 shadow-2xl">
+        <input id="jumpPageInput" type="number" min="1" max="1" inputmode="numeric"
+          class="w-16 bg-zinc-900 border border-zinc-700 focus:border-emerald-400 rounded-lg px-2 py-1 text-xs font-mono text-zinc-100 text-center focus:outline-none"
+          placeholder="Hal" aria-label="Nomor halaman tujuan" />
+        <button id="btnJumpPageGo" type="submit"
+          class="inline-flex items-center justify-center p-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-400/50 transition cursor-pointer"
+          title="Lompat ke halaman" aria-label="Lompat ke halaman">
+          <i data-lucide="corner-down-left" class="w-3.5 h-3.5"></i>
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="fixed bottom-16 sm:bottom-4 right-4 z-50 hidden max-w-sm bg-zinc-900 border border-zinc-700 text-zinc-100 px-4 py-2.5 rounded-xl shadow-2xl text-xs flex items-center gap-2.5">
+    <i id="toastIcon" data-lucide="info" class="w-4 h-4 text-indigo-400 shrink-0"></i>
+    <span id="toastMsg"></span>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. APPLICATION STATE
+    // =========================================================================
+    const MAX_PAGES = 300;
+    const state = {
+      segments: [], // [{ x, y, w, h, img, src, pageIdx }] slices of manga pages
+      loadedImages: [],
+      viewDirection: 'vertical', // 'vertical' | 'horizontal'
+      currentPageIdx: 0,
+      objectUrls: [],
+      image: null,
+      imageWidth: 0,
+      imageHeight: 0,
+      zoom: 1
+    };
+
+    // DOM Elements
+    const el = {
+      fileInput: document.getElementById('fileInput'),
+      dropzone: document.getElementById('dropzone'),
+      viewport: document.getElementById('viewport'),
+      canvasWrapper: document.getElementById('canvasWrapper'),
+      pagesContainer: document.getElementById('pagesContainer'),
+      floatingControlBar: document.getElementById('floatingControlBar'),
+      btnAutoScroll: document.getElementById('btnAutoScroll'),
+      btnSpeedSlow: document.getElementById('btnSpeedSlow'),
+      btnSpeedMedium: document.getElementById('btnSpeedMedium'),
+      btnSpeedFast: document.getElementById('btnSpeedFast'),
+      pageIndicatorWrap: document.getElementById('pageIndicatorWrap'),
+      pageIndicator: document.getElementById('pageIndicator'),
+      jumpPagePopover: document.getElementById('jumpPagePopover'),
+      jumpPageInput: document.getElementById('jumpPageInput'),
+      toast: document.getElementById('toast'),
+      toastMsg: document.getElementById('toastMsg'),
+      toastIcon: document.getElementById('toastIcon')
+    };
+
+    // =========================================================================
+    // 2. UTILITIES
+    // =========================================================================
+    let toastTimer = null;
+    function showToast(msg, type = 'info') {
+      el.toastMsg.textContent = msg;
+      el.toast.classList.remove('hidden');
+      const colors = { info: 'text-indigo-400', success: 'text-emerald-400', error: 'text-rose-400', warn: 'text-amber-400' };
+      el.toastIcon.setAttribute('class', `w-4 h-4 shrink-0 ${colors[type] || colors.info}`);
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.toast.classList.add('hidden'), 3500);
+    }
+
+    // =========================================================================
+    // 3. FILE LOADING (IMAGES / PDF / ZIP / RAR / CBZ / CBR)
+    // =========================================================================
+    let cachedUnrar = null;
+
+    function revokeObjectUrls() {
+      state.objectUrls.forEach(u => {
+        try { URL.revokeObjectURL(u); } catch (e) {}
+      });
+      state.objectUrls = [];
+    }
+
+    function isImageFileName(name) {
+      if (!name) return false;
+      const base = name.split('/').pop().split('\\').pop();
+      if (!base || base.startsWith('._') || name.includes('__MACOSX/')) return false;
+      return /\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(base);
+    }
+
+    function guessImageMime(name) {
+      const lower = (name || '').toLowerCase();
+      if (lower.endsWith('.png')) return 'image/png';
+      if (lower.endsWith('.webp')) return 'image/webp';
+      if (lower.endsWith('.gif')) return 'image/gif';
+      if (lower.endsWith('.bmp')) return 'image/bmp';
+      if (lower.endsWith('.avif')) return 'image/avif';
+      return 'image/jpeg';
+    }
+
+    function naturalSortNames(a, b) {
+      return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+    }
+
+    function loadImageElement(src) {
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => reject(new Error('Gagal memuat gambar.'));
+        img.src = src;
+      });
+    }
+
+    async function getUnrarModule() {
+      if (cachedUnrar) return cachedUnrar;
+      const [mod, wasmRes] = await Promise.all([
+        import('https://cdn.jsdelivr.net/npm/node-unrar-js@2.0.2/+esm'),
+        fetch('https://cdn.jsdelivr.net/npm/node-unrar-js@2.0.2/esm/js/unrar.wasm')
+      ]);
+      if (!wasmRes.ok) throw new Error('Gagal memuat modul pembaca RAR.');
+      const wasmBinary = await wasmRes.arrayBuffer();
+      cachedUnrar = { createExtractorFromData: mod.createExtractorFromData, wasmBinary };
+      return cachedUnrar;
+    }
+
+    async function extractZipImages(file) {
+      if (!window.JSZip) throw new Error('Library JSZip belum siap.');
+      const zip = await JSZip.loadAsync(file);
+      const entries = Object.values(zip.files)
+        .filter(entry => !entry.dir && isImageFileName(entry.name))
+        .sort((a, b) => naturalSortNames(a.name, b.name));
+      const truncated = entries.length > MAX_PAGES;
+      const picked = entries.slice(0, MAX_PAGES);
+      const items = [];
+      for (let i = 0; i < picked.length; i++) {
+        const entry = picked[i];
+        if (i % 10 === 0) showToast(`Mengekstrak ZIP (${i + 1}/${picked.length})...`, 'info');
+        const blob = await entry.async('blob');
+        const typedBlob = blob.type ? blob : new Blob([blob], { type: guessImageMime(entry.name) });
+        items.push({ name: entry.name, blob: typedBlob });
+      }
+      return { items, truncated };
+    }
+
+    async function extractRarImages(file) {
+      showToast('Menyiapkan pembaca file RAR...', 'info');
+      const { createExtractorFromData, wasmBinary } = await getUnrarModule();
+      const buffer = await file.arrayBuffer();
+      const extractor = await createExtractorFromData({ data: buffer, wasmBinary });
+      const list = extractor.getFileList();
+      const headers = [...list.fileHeaders]
+        .filter(h => !h.flags.directory && isImageFileName(h.name))
+        .sort((a, b) => naturalSortNames(a.name, b.name));
+      const truncated = headers.length > MAX_PAGES;
+      const pickedNames = headers.slice(0, MAX_PAGES).map(h => h.name);
+      if (!pickedNames.length) return { items: [], truncated: false };
+
+      showToast(`Mengekstrak ${pickedNames.length} halaman dari RAR...`, 'info');
+      const extracted = extractor.extract({ files: pickedNames });
+      const extractedMap = new Map();
+      for (const f of extracted.files) {
+        if (f && f.fileHeader && f.extraction) {
+          extractedMap.set(f.fileHeader.name, f.extraction);
+        }
+      }
+      const items = pickedNames
+        .filter(name => extractedMap.has(name))
+        .map(name => ({
+          name,
+          blob: new Blob([extractedMap.get(name)], { type: guessImageMime(name) })
+        }));
+      return { items, truncated };
+    }
+
+    function getPageSizeForVertical(imgs) {
+      return Math.min(1400, Math.max(...imgs.map(im => im.naturalWidth || im.width)));
+    }
+
+    function buildVerticalSegments(imgs) {
+      const targetWidth = getPageSizeForVertical(imgs);
+      const segments = [];
+      let totalHeight = 0;
+      imgs.forEach((im, idx) => {
+        const iw = im.naturalWidth || im.width;
+        const ih = im.naturalHeight || im.height;
+        const scaledH = Math.max(1, Math.round((ih / iw) * targetWidth));
+        segments.push({ x: 0, y: totalHeight, w: targetWidth, h: scaledH, img: im, src: im.src, pageIdx: idx });
+        totalHeight += scaledH;
+      });
+      return { segments, totalW: targetWidth, totalH: totalHeight };
+    }
+
+    function buildSinglePageSegment(imgs, pageIdx) {
+      const idx = Math.max(0, Math.min(imgs.length - 1, pageIdx));
+      const im = imgs[idx];
+      const iw = im.naturalWidth || im.width;
+      const ih = im.naturalHeight || im.height;
+      const targetWidth = Math.min(1400, iw);
+      const scaledH = Math.max(1, Math.round((ih / iw) * targetWidth));
+      return {
+        segments: [{ x: 0, y: 0, w: targetWidth, h: scaledH, img: im, src: im.src, pageIdx: idx }],
+        totalW: targetWidth,
+        totalH: scaledH,
+        idx
+      };
+    }
+
+    function applyViewDirectionLayout(restoreScroll = true) {
+      const imgs = state.loadedImages;
+      if (!imgs || !imgs.length) return;
+
+      const isHoriz = state.viewDirection === 'horizontal';
+      const vertData = buildVerticalSegments(imgs);
+
+      if (isHoriz) {
+        const pageData = buildSinglePageSegment(imgs, state.currentPageIdx);
+        state.currentPageIdx = pageData.idx;
+        state.segments = pageData.segments;
+        state.imageWidth = pageData.totalW;
+        state.imageHeight = pageData.totalH;
+      } else {
+        state.segments = vertData.segments;
+        state.imageWidth = vertData.totalW;
+        state.imageHeight = vertData.totalH;
+      }
+
+      el.pagesContainer.className = 'w-full h-full flex flex-col pointer-events-none';
+      el.pagesContainer.innerHTML = '';
+
+      state.segments.forEach((seg, idx) => {
+        const pageImg = document.createElement('img');
+        pageImg.src = seg.src;
+        pageImg.alt = `Halaman ${(seg.pageIdx ?? idx) + 1}`;
+        pageImg.loading = idx < 4 ? 'eager' : 'lazy';
+        pageImg.decoding = 'async';
+        pageImg.className = 'block w-full select-none pointer-events-none';
+        pageImg.style.aspectRatio = `${seg.w} / ${seg.h}`;
+        el.pagesContainer.appendChild(pageImg);
+      });
+
+      fitZoomToViewport();
+      el.viewport.scrollLeft = 0;
+      if (isHoriz) {
+        el.viewport.scrollTop = 0;
+        window.scrollTo(0, 0);
+      } else if (restoreScroll && state.segments[state.currentPageIdx]) {
+        el.viewport.scrollTop = Math.round(state.segments[state.currentPageIdx].y * state.zoom);
+      } else {
+        el.viewport.scrollTop = 0;
+        window.scrollTo(0, 0);
+      }
+      updatePageIndicator();
+    }
+
+    function goToHorizontalPage(nextIdx, slideDir = 0) {
+      if (state.viewDirection !== 'horizontal' || !state.loadedImages.length) return;
+      const clamped = Math.max(0, Math.min(state.loadedImages.length - 1, nextIdx));
+      if (clamped === state.currentPageIdx) {
+        showToast(clamped === 0 ? 'Sudah di halaman pertama.' : 'Sudah di halaman terakhir.', 'info');
+        return;
+      }
+      state.currentPageIdx = clamped;
+      applyViewDirectionLayout(false);
+      if (slideDir !== 0) {
+        el.canvasWrapper.style.transition = 'none';
+        el.canvasWrapper.style.transform = `translateX(${slideDir > 0 ? '28px' : '-28px'})`;
+        requestAnimationFrame(() => {
+          el.canvasWrapper.style.transition = 'transform 180ms ease-out';
+          el.canvasWrapper.style.transform = 'translateX(0px)';
+          setTimeout(() => { el.canvasWrapper.style.transform = ''; }, 200);
+        });
+      }
+    }
+
+    async function setContinuousCanvasFromImages(imgs) {
+      state.loadedImages = imgs;
+      state.image = imgs[0] || null;
+      state.currentPageIdx = 0;
+      stopAutoScroll();
+
+      el.dropzone.classList.add('hidden');
+      el.canvasWrapper.classList.remove('hidden');
+      applyViewDirectionLayout(false);
+    }
+
+    async function extractPdfImages(file) {
+      if (!window.pdfjsLib) {
+        throw new Error('Library PDF.js belum termuat. Pastikan koneksi internet aktif lalu muat ulang halaman.');
+      }
+      pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+      showToast('Membaca file PDF...', 'info');
+      const arrayBuffer = await file.arrayBuffer();
+      const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+      const total = pdf.numPages || 0;
+      const truncated = total > MAX_PAGES;
+      const count = Math.min(total, MAX_PAGES);
+      const items = [];
+
+      for (let pageNum = 1; pageNum <= count; pageNum++) {
+        if (count > 3 && (pageNum === 1 || pageNum % 5 === 0 || pageNum === count)) {
+          showToast(`Merender halaman PDF ${pageNum}/${count}...`, 'info');
+        }
+        const page = await pdf.getPage(pageNum);
+        const baseViewport = page.getViewport({ scale: 1 });
+        const targetWidth = Math.min(1400, Math.max(900, baseViewport.width * 1.5));
+        const scale = Math.min(2.5, Math.max(0.5, targetWidth / Math.max(1, baseViewport.width)));
+        const viewport = page.getViewport({ scale });
+
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(viewport.width));
+        canvas.height = Math.max(1, Math.round(viewport.height));
+        const cctx = canvas.getContext('2d');
+        cctx.fillStyle = '#ffffff';
+        cctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        await page.render({ canvasContext: cctx, viewport }).promise;
+        const blob = await new Promise((resolve, reject) => {
+          canvas.toBlob((b) => (b ? resolve(b) : reject(new Error(`Gagal merender halaman ${pageNum}`))), 'image/jpeg', 0.90);
+        });
+        items.push({ name: `page_${pageNum}.jpg`, blob });
+        canvas.width = 0;
+        canvas.height = 0;
+        page.cleanup();
+      }
+      if (pdf.cleanup) await pdf.cleanup();
+      return { items, truncated };
+    }
+
+    async function handleFiles(fileList) {
+      const files = [...fileList].filter(Boolean);
+      if (!files.length) return;
+
+      const pdfFile = files.find(f => f.type === 'application/pdf' || /\.pdf$/i.test(f.name));
+      const archiveFile = files.find(f => /\.(zip|cbz|rar|cbr)$/i.test(f.name));
+      const imageFiles = files
+        .filter(f => (f.type && f.type.startsWith('image/')) || isImageFileName(f.name))
+        .sort((a, b) => naturalSortNames(a.name, b.name));
+
+      try {
+        let blobs = [];
+        let truncated = false;
+
+        if (pdfFile) {
+          const res = await extractPdfImages(pdfFile);
+          blobs = res.items.map(item => item.blob);
+          truncated = res.truncated;
+          if (!blobs.length) {
+            showToast('Tidak ditemukan halaman di dalam file PDF.', 'warn');
+            return;
+          }
+        } else if (archiveFile) {
+          const isRar = /\.(rar|cbr)$/i.test(archiveFile.name);
+          const res = isRar ? await extractRarImages(archiveFile) : await extractZipImages(archiveFile);
+          blobs = res.items.map(item => item.blob);
+          truncated = res.truncated;
+          if (!blobs.length) {
+            showToast('Tidak ditemukan gambar di dalam file arsip.', 'warn');
+            return;
+          }
+        } else if (imageFiles.length) {
+          truncated = imageFiles.length > MAX_PAGES;
+          blobs = imageFiles.slice(0, MAX_PAGES);
+        } else {
+          showToast('Pilih gambar (PNG, JPG, WEBP), file .PDF, atau arsip (.ZIP / .RAR).', 'warn');
+          return;
+        }
+
+        revokeObjectUrls();
+        const imgs = [];
+        for (let i = 0; i < blobs.length; i++) {
+          if (blobs.length > 10 && i % 20 === 0) {
+            showToast(`Memuat halaman ${i + 1}/${blobs.length}...`, 'info');
+          }
+          const url = URL.createObjectURL(blobs[i]);
+          state.objectUrls.push(url);
+          const img = await loadImageElement(url);
+          imgs.push(img);
+        }
+
+        await setContinuousCanvasFromImages(imgs);
+        if (truncated) {
+          showToast(`Maksimal ${MAX_PAGES} halaman. ${MAX_PAGES} halaman pertama berhasil dimuat!`, 'warn');
+        } else {
+          showToast(`${imgs.length} halaman berhasil dimuat!`, 'success');
+        }
+      } catch (err) {
+        console.error(err);
+        showToast(`Gagal memuat file: ${err.message || 'File rusak atau tidak didukung.'}`, 'error');
+      }
+    }
+
+    el.fileInput.addEventListener('change', (e) => {
+      if (e.target.files && e.target.files.length) handleFiles(e.target.files);
+      e.target.value = '';
+    });
+
+    el.dropzone.addEventListener('click', () => {
+      el.fileInput.click();
+    });
+
+    el.viewport.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      el.dropzone.classList.add('border-pink-400');
+    });
+    el.viewport.addEventListener('dragleave', () => {
+      el.dropzone.classList.remove('border-pink-400');
+    });
+    el.viewport.addEventListener('drop', (e) => {
+      e.preventDefault();
+      el.dropzone.classList.remove('border-pink-400');
+      if (e.dataTransfer.files && e.dataTransfer.files.length) handleFiles(e.dataTransfer.files);
+    });
+
+    // =========================================================================
+    // 4. ZOOM & PAGE INDICATOR
+    // =========================================================================
+    function setZoom(newZoom) {
+      state.zoom = Math.max(0.25, Math.min(3, newZoom));
+      el.canvasWrapper.style.width = `${state.imageWidth * state.zoom}px`;
+      el.canvasWrapper.style.height = `${state.imageHeight * state.zoom}px`;
+      updatePageIndicator();
+    }
+
+    function fitZoomToViewport() {
+      if (!state.image) {
+        showToast('Upload gambar manga terlebih dahulu.', 'info');
+        return;
+      }
+      const pad = window.innerWidth < 640 ? 12 : 48;
+      const vw = Math.max(200, el.viewport.clientWidth - pad);
+      if (state.viewDirection === 'horizontal') {
+        const vh = Math.max(200, el.viewport.clientHeight - pad);
+        const scale = Math.max(0.25, Math.min(2.5, Math.min(vh / Math.max(1, state.imageHeight), vw / Math.max(1, state.imageWidth))));
+        setZoom(scale);
+      } else {
+        const scale = Math.max(0.25, Math.min(2.5, vw / state.imageWidth));
+        setZoom(scale);
+      }
+    }
+
+
+    function getCurrentVisibleSegment() {
+      const segments = state.segments.length ? state.segments : [{ x: 0, y: 0, w: state.imageWidth, h: state.imageHeight, img: state.image, pageIdx: 0 }];
+      if (state.viewDirection === 'horizontal') {
+        const total = state.loadedImages.length || 1;
+        return { seg: segments[0], pageNumber: state.currentPageIdx + 1, totalPages: total };
+      }
+      if (segments.length === 1) return { seg: segments[0], pageNumber: 1, totalPages: 1 };
+
+      const pageEls = el.pagesContainer.children;
+      const vpRect = el.viewport.getBoundingClientRect();
+      let foundIdx = 0;
+
+      if (pageEls.length === segments.length) {
+        const visibleTop = Math.max(0, vpRect.top);
+        const visibleBottom = Math.min(window.innerHeight, vpRect.bottom);
+        const focusY = visibleTop + Math.max(80, (visibleBottom - visibleTop) * 0.38);
+        for (let i = 0; i < pageEls.length; i++) {
+          const r = pageEls[i].getBoundingClientRect();
+          if (r.top <= focusY && r.bottom >= focusY) { foundIdx = i; break; }
+          if (r.top <= focusY) foundIdx = i;
+        }
+      } else {
+        const viewFocusY = (el.viewport.scrollTop + el.viewport.clientHeight * 0.35) / Math.max(0.1, state.zoom);
+        for (let i = 0; i < segments.length; i++) {
+          const s = segments[i];
+          if (viewFocusY >= s.y && viewFocusY <= s.y + s.h) { foundIdx = i; break; }
+          if (viewFocusY > s.y + s.h) foundIdx = i;
+        }
+      }
+      return { seg: segments[foundIdx], pageNumber: foundIdx + 1, totalPages: segments.length };
+    }
+
+    function updatePageIndicator() {
+      if (!state.image || !state.segments.length) {
+        el.pageIndicator.textContent = '0/0';
+        return;
+      }
+      const { pageNumber, totalPages } = getCurrentVisibleSegment();
+      el.pageIndicator.textContent = `${pageNumber}/${totalPages}`;
+    }
+
+    function closeJumpPagePopover() {
+      el.jumpPagePopover.classList.add('hidden');
+      el.jumpPagePopover.classList.remove('flex');
+    }
+
+    function openJumpPagePopover() {
+      if (!state.image || !state.segments.length) {
+        showToast('Upload file terlebih dahulu.', 'info');
+        return;
+      }
+      const { pageNumber, totalPages } = getCurrentVisibleSegment();
+      el.jumpPageInput.max = String(totalPages);
+      el.jumpPageInput.value = String(pageNumber);
+      el.jumpPagePopover.classList.remove('hidden');
+      el.jumpPagePopover.classList.add('flex');
+      setTimeout(() => {
+        el.jumpPageInput.focus();
+        el.jumpPageInput.select();
+      }, 0);
+    }
+
+    function jumpToPage(pageNum) {
+      if (!state.image || !state.segments.length) {
+        showToast('Upload file terlebih dahulu.', 'info');
+        return;
+      }
+      const total = state.segments.length;
+      const targetNum = Math.max(1, Math.min(total, Math.round(pageNum)));
+      const seg = state.segments[targetNum - 1];
+      if (!seg) return;
+
+      const target = getScrollTarget();
+      const y = Math.min(target.getMax(), Math.max(0, Math.round(seg.y * state.zoom)));
+      if (target.type === 'element') {
+        el.viewport.scrollTo({ top: y, behavior: 'smooth' });
+      } else {
+        window.scrollTo({ top: y, behavior: 'smooth' });
+      }
+      state.currentPageIdx = targetNum - 1;
+      el.pageIndicator.textContent = `${targetNum}/${total}`;
+      closeJumpPagePopover();
+    }
+
+    el.pageIndicator.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (el.jumpPagePopover.classList.contains('hidden')) openJumpPagePopover();
+      else closeJumpPagePopover();
+    });
+
+    el.jumpPagePopover.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const raw = parseInt(el.jumpPageInput.value, 10);
+      if (Number.isNaN(raw)) {
+        showToast('Masukkan nomor halaman yang valid.', 'warn');
+        return;
+      }
+      jumpToPage(raw);
+    });
+
+    el.jumpPagePopover.addEventListener('click', (e) => {
+      e.stopPropagation();
+    });
+
+    document.addEventListener('click', (e) => {
+      if (!el.jumpPagePopover.classList.contains('hidden') && !el.pageIndicatorWrap.contains(e.target)) {
+        closeJumpPagePopover();
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !el.jumpPagePopover.classList.contains('hidden')) {
+        closeJumpPagePopover();
+      }
+    });
+
+    el.viewport.addEventListener('scroll', updatePageIndicator, { passive: true });
+    window.addEventListener('scroll', updatePageIndicator, { passive: true });
+    window.addEventListener('resize', updatePageIndicator, { passive: true });
+
+    // =========================================================================
+    // 5. AUTO SCROLL
+    // =========================================================================
+    const AUTO_SCROLL_SPEEDS = {
+      slow: 30,   // px/s (siput)
+      medium: 95, // px/s (orang)
+      fast: 220   // px/s (petir)
+    };
+    const autoScroll = {
+      active: false,
+      speed: 'medium',
+      rafId: null,
+      lastTs: 0,
+      carry: 0
+    };
+
+    function getScrollTarget() {
+      const vp = el.viewport;
+      if (vp && vp.scrollHeight > vp.clientHeight + 2) {
+        return {
+          type: 'element',
+          getTop: () => vp.scrollTop,
+          setTop: (v) => { vp.scrollTop = v; },
+          getMax: () => Math.max(0, vp.scrollHeight - vp.clientHeight)
+        };
+      }
+      const doc = document.scrollingElement || document.documentElement;
+      return {
+        type: 'window',
+        getTop: () => doc.scrollTop || window.scrollY || 0,
+        setTop: (v) => { doc.scrollTop = v; window.scrollTo(0, v); },
+        getMax: () => Math.max(0, doc.scrollHeight - window.innerHeight)
+      };
+    }
+
+    function updateAutoScrollUI() {
+      el.btnAutoScroll.setAttribute('aria-pressed', String(autoScroll.active));
+      el.btnAutoScroll.setAttribute('title', autoScroll.active ? 'Hentikan Auto Scroll' : 'Mulai Auto Scroll');
+      el.btnAutoScroll.className = autoScroll.active
+        ? 'inline-flex items-center justify-center p-1.5 rounded bg-pink-500/25 hover:bg-pink-500/35 text-pink-300 border border-pink-400/60 transition cursor-pointer'
+        : 'inline-flex items-center justify-center p-1.5 rounded bg-zinc-800/80 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 transition cursor-pointer';
+      el.btnAutoScroll.innerHTML = `<i id="autoScrollIcon" data-lucide="${autoScroll.active ? 'pause' : 'play'}" class="w-4 h-4"></i>`;
+
+      const speedButtons = [
+        { btn: el.btnSpeedSlow, key: 'slow', activeClass: 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-400/50' },
+        { btn: el.btnSpeedMedium, key: 'medium', activeClass: 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-400/50' },
+        { btn: el.btnSpeedFast, key: 'fast', activeClass: 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-400/50' }
+      ];
+      speedButtons.forEach(({ btn, key, activeClass }) => {
+        const isActive = autoScroll.speed === key;
+        btn.setAttribute('aria-pressed', String(isActive));
+        btn.className = `speed-btn inline-flex items-center justify-center p-1.5 rounded ${
+          isActive
+            ? activeClass
+            : 'bg-zinc-800/80 hover:bg-zinc-700 text-zinc-300 border border-zinc-700'
+        } transition cursor-pointer`;
+      });
+
+      if (window.lucide) lucide.createIcons();
+    }
+
+    function autoScrollStep(ts) {
+      if (!autoScroll.active) return;
+      if (!autoScroll.lastTs) autoScroll.lastTs = ts;
+      const dt = Math.min(0.1, Math.max(0, (ts - autoScroll.lastTs) / 1000));
+      autoScroll.lastTs = ts;
+
+      const target = getScrollTarget();
+      const maxScroll = target.getMax();
+      const currTop = target.getTop();
+
+      if (maxScroll <= 1) {
+        stopAutoScroll();
+        showToast('Halaman sudah muat penuh di layar.', 'info');
+        return;
+      }
+
+      if (currTop >= maxScroll - 1) {
+        stopAutoScroll();
+        showToast('Sudah sampai di akhir halaman.', 'info');
+        return;
+      }
+
+      const delta = AUTO_SCROLL_SPEEDS[autoScroll.speed] * dt + autoScroll.carry;
+      const stepPx = Math.floor(delta);
+      autoScroll.carry = delta - stepPx;
+
+      if (stepPx > 0) {
+        target.setTop(Math.min(maxScroll, currTop + stepPx));
+        updatePageIndicator();
+      }
+
+      autoScroll.rafId = requestAnimationFrame(autoScrollStep);
+    }
+
+    function startAutoScroll() {
+      if (!state.image) {
+        showToast('Upload file terlebih dahulu.', 'info');
+        return;
+      }
+      const target = getScrollTarget();
+      if (target.getMax() <= 1) {
+        showToast('Halaman sudah muat penuh di layar.', 'info');
+        return;
+      }
+      if (target.getTop() >= target.getMax() - 1) {
+        target.setTop(0);
+      }
+      autoScroll.active = true;
+      autoScroll.lastTs = 0;
+      autoScroll.carry = 0;
+      updateAutoScrollUI();
+      autoScroll.rafId = requestAnimationFrame(autoScrollStep);
+    }
+
+    function stopAutoScroll() {
+      autoScroll.active = false;
+      autoScroll.lastTs = 0;
+      autoScroll.carry = 0;
+      if (autoScroll.rafId !== null) {
+        cancelAnimationFrame(autoScroll.rafId);
+        autoScroll.rafId = null;
+      }
+      updateAutoScrollUI();
+    }
+
+    el.btnAutoScroll.addEventListener('click', () => {
+      if (autoScroll.active) stopAutoScroll();
+      else startAutoScroll();
+    });
+
+    [el.btnSpeedSlow, el.btnSpeedMedium, el.btnSpeedFast].forEach((btn) => {
+      btn.addEventListener('click', () => {
+        autoScroll.speed = btn.dataset.speed;
+        autoScroll.carry = 0;
+        updateAutoScrollUI();
+        const labels = { slow: 'Lambat', medium: 'Sedang', fast: 'Cepat' };
+        showToast(`Kecepatan scroll: ${labels[autoScroll.speed]}`, 'info');
+      });
+    });
+
+    // Initialize
+    if (window.lucide) lucide.createIcons();
+  </script>
+</body>
+</html>
