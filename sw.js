@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fagra-reader-v5';
+const CACHE_NAME = 'fagra-reader-v10';
 const APP_SHELL = [
   './',
   './index.html',
