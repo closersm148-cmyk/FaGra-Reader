@@ -439,6 +439,51 @@
       title="Ganti / Buka File Baru">
       <i data-lucide="folder-open" class="w-4 h-4"></i>
     </button>
+
+    <button id="btnOpenLibrary" type="button" aria-label="Library" aria-expanded="false"
+      class="inline-flex items-center justify-center p-1.5 rounded-lg bg-[#0d2038]/80 hover:bg-[#143052]/90 text-sky-300 border border-sky-400/35 hover:border-sky-300/65 transition cursor-pointer"
+      title="Library & Riwayat Baca (Hemat Penyimpanan)">
+      <i data-lucide="book-open" class="w-4 h-4"></i>
+    </button>
+  </div>
+
+  <!-- Library Modal (Hemat Penyimpanan: Cover + Metadata + Halaman Terakhir) -->
+  <div id="libraryModal" class="fixed inset-0 z-50 hidden items-center justify-center p-3 sm:p-6 bg-[#040a14]/75 backdrop-blur-md" role="dialog" aria-modal="true" aria-labelledby="libraryModalTitle">
+    <div id="libraryDialog" class="glass-bar w-full max-w-3xl max-h-[85dvh] rounded-2xl border border-[#ffd97d]/45 flex flex-col overflow-hidden shadow-[0_24px_80px_rgba(0,0,0,0.7)]">
+      <div class="flex items-start justify-between gap-3 px-4 sm:px-5 py-3.5 border-b border-sky-300/15 bg-[#071324]/70">
+        <div class="min-w-0">
+          <div class="flex items-center gap-2 flex-wrap">
+            <i data-lucide="book-open" class="w-4 h-4 text-[#ffd97d] shrink-0"></i>
+            <h2 id="libraryModalTitle" class="font-display text-base sm:text-lg tracking-wider text-[#fff1bd] uppercase">Library</h2>
+            <span id="libraryModeBadge" class="text-[10px] font-medium px-2 py-0.5 rounded-full bg-sky-400/15 text-sky-200 border border-sky-400/30">Shortcut Asli</span>
+          </div>
+          <p id="libraryModeDesc" class="text-[11px] sm:text-xs text-sky-200/75 mt-1">Menyimpan shortcut izin akses ke file asli (0% duplikasi) + cover &amp; halaman terakhir. Klik cover untuk langsung terbuka.</p>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button id="btnClearLibrary" type="button"
+            class="hidden items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-rose-200 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-400/30 transition cursor-pointer"
+            title="Hapus semua riwayat">
+            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+            <span class="hidden sm:inline">Hapus Semua</span>
+          </button>
+          <button id="btnCloseLibrary" type="button" aria-label="Tutup Library"
+            class="inline-flex items-center justify-center p-1.5 rounded-lg bg-[#0d2038]/80 hover:bg-[#143052]/90 text-sky-200 border border-sky-400/30 hover:border-[#ffd97d]/50 transition cursor-pointer">
+            <i data-lucide="x" class="w-4 h-4"></i>
+          </button>
+        </div>
+      </div>
+
+      <div class="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5">
+        <div id="libraryEmpty" class="flex flex-col items-center justify-center text-center py-12 px-4">
+          <div class="w-12 h-12 rounded-2xl bg-sky-400/10 border border-sky-400/25 flex items-center justify-center mb-3">
+            <i data-lucide="library" class="w-6 h-6 text-sky-300/80"></i>
+          </div>
+          <p class="text-sm font-medium text-sky-100">Library masih kosong</p>
+          <p class="text-xs text-sky-200/70 mt-1 max-w-xs">Buka file PDF, ZIP, RAR, atau gambar. Cover depan &amp; halaman terakhir akan otomatis tercatat di sini.</p>
+        </div>
+        <div id="libraryGrid" class="hidden grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4"></div>
+      </div>
+    </div>
   </div>
 
   <!-- Toast Notification -->
@@ -467,7 +512,9 @@
       imageWidth: 1000,
       imageHeight: 0,
       zoom: 1,
-      autoFit: true
+      autoFit: true,
+      currentDocMeta: null, // { key, name, kindLabel, size, totalPages }
+      pendingResume: null   // { key, name, lastPage }
     };
 
     // DOM Elements
@@ -480,6 +527,15 @@
       btnAutoScroll: document.getElementById('btnAutoScroll'),
       btnAutoFit: document.getElementById('btnAutoFit'),
       btnOpenFolder: document.getElementById('btnOpenFolder'),
+      btnOpenLibrary: document.getElementById('btnOpenLibrary'),
+      libraryModal: document.getElementById('libraryModal'),
+      libraryDialog: document.getElementById('libraryDialog'),
+      libraryModeBadge: document.getElementById('libraryModeBadge'),
+      libraryModeDesc: document.getElementById('libraryModeDesc'),
+      btnCloseLibrary: document.getElementById('btnCloseLibrary'),
+      btnClearLibrary: document.getElementById('btnClearLibrary'),
+      libraryEmpty: document.getElementById('libraryEmpty'),
+      libraryGrid: document.getElementById('libraryGrid'),
       btnSpeedSlow: document.getElementById('btnSpeedSlow'),
       btnSpeedMedium: document.getElementById('btnSpeedMedium'),
       btnSpeedFast: document.getElementById('btnSpeedFast'),
@@ -835,7 +891,7 @@
       });
     }
 
-    async function activateDocument(pages, defaultRatio = 0.72) {
+    async function activateDocument(pages, defaultRatio = 0.72, docMeta = null) {
       stopAutoScroll();
       state.pages = pages;
       state.segments = pages;
@@ -843,6 +899,14 @@
       state.currentPageIdx = 0;
       state.baseWidth = 1000;
       state.imageWidth = 1000;
+      state.currentDocMeta = docMeta ? {
+        key: buildLibraryKey(docMeta.name, pages.length, docMeta.size || 0),
+        name: docMeta.name,
+        kindLabel: docMeta.kindLabel || 'IMG',
+        size: docMeta.size || 0,
+        totalPages: pages.length,
+        fileHandles: Array.isArray(docMeta.fileHandles) && docMeta.fileHandles.length ? docMeta.fileHandles : null
+      } : null;
 
       if (defaultRatio && state.pages.length) {
         state.pages.forEach(p => { if (!p.aspectRatio) p.aspectRatio = defaultRatio; });
@@ -864,23 +928,68 @@
       el.viewport.scrollLeft = 0;
       window.scrollTo(0, 0);
 
-      // Siapkan halaman 1 terlebih dahulu agar langsung tampil tanpa jeda kosong
+      // Siapkan halaman 1 terlebih dahulu agar langsung tampil & bisa diambil cover thumbnail
+      let coverDataUrl = null;
       if (state.pages.length) {
         await mountPage(0, state.pdfSessionId, true);
+        coverDataUrl = captureCoverDataUrl(state.pages[0]?.imgEl);
       }
-      syncPageWindow(0);
-      updatePageIndicator();
+
+      // Cek apakah ada halaman terakhir tersimpan di Library
+      let resumedPage = 0;
+      if (state.currentDocMeta) {
+        const key = state.currentDocMeta.key;
+        const existing = await getLibraryItem(key);
+        const pending = state.pendingResume;
+        if (pending && pending.key === key && pending.lastPage > 1 && pending.lastPage <= pages.length) {
+          resumedPage = pending.lastPage;
+        } else if (existing && existing.lastPage > 1 && existing.lastPage <= pages.length) {
+          resumedPage = existing.lastPage;
+        }
+        state.pendingResume = null;
+
+        await upsertLibraryItem({
+          key,
+          name: state.currentDocMeta.name,
+          kindLabel: state.currentDocMeta.kindLabel,
+          totalPages: state.currentDocMeta.totalPages,
+          lastPage: resumedPage > 0 ? resumedPage : (existing?.lastPage || 1),
+          size: state.currentDocMeta.size,
+          coverDataUrl: coverDataUrl || existing?.coverDataUrl || null,
+          fileHandles: state.currentDocMeta.fileHandles || existing?.fileHandles || null,
+          updatedAt: Date.now()
+        });
+      } else {
+        state.pendingResume = null;
+      }
+
+      if (resumedPage > 1) {
+        jumpToPage(resumedPage, { instant: true });
+      } else {
+        syncPageWindow(0);
+        updatePageIndicator();
+      }
+      return resumedPage;
     }
 
-    async function handleFiles(fileList) {
-      const files = [...fileList].filter(Boolean);
-      if (!files.length) return;
+    async function handleFiles(fileList, fileHandles = null) {
+      const rawFiles = [...fileList].filter(Boolean);
+      if (!rawFiles.length) return;
 
-      const pdfFile = files.find(f => f.type === 'application/pdf' || /\.pdf$/i.test(f.name));
-      const archiveFile = files.find(f => /\.(zip|cbz|rar|cbr)$/i.test(f.name));
-      const imageFiles = files
-        .filter(f => (f.type && f.type.startsWith('image/')) || isImageFileName(f.name))
-        .sort((a, b) => naturalSortNames(a.name, b.name));
+      const pairs = rawFiles.map((file, i) => ({
+        file,
+        handle: Array.isArray(fileHandles) ? (fileHandles[i] || null) : null
+      }));
+
+      const pdfPair = pairs.find(p => p.file.type === 'application/pdf' || /\.pdf$/i.test(p.file.name));
+      const archivePair = pairs.find(p => /\.(zip|cbz|rar|cbr)$/i.test(p.file.name));
+      const imagePairs = pairs
+        .filter(p => (p.file.type && p.file.type.startsWith('image/')) || isImageFileName(p.file.name))
+        .sort((a, b) => naturalSortNames(a.file.name, b.file.name));
+
+      const pdfFile = pdfPair ? pdfPair.file : null;
+      const archiveFile = archivePair ? archivePair.file : null;
+      const imageFiles = imagePairs.map(p => p.file);
 
       try {
         if (pdfFile) {
@@ -926,8 +1035,15 @@
             });
           }
 
-          await activateDocument(pages, defaultRatio);
-          if (truncated) {
+          const resumedPage = await activateDocument(pages, defaultRatio, {
+            name: pdfFile.name,
+            kindLabel: 'PDF',
+            size: pdfFile.size || 0,
+            fileHandles: pdfPair && pdfPair.handle ? [pdfPair.handle] : null
+          });
+          if (resumedPage > 1) {
+            showToast(`Melanjutkan dari halaman ${resumedPage}/${count}.`, 'success');
+          } else if (truncated) {
             showToast(`Maksimal ${MAX_PAGES} halaman. ${MAX_PAGES} halaman pertama siap dibaca!`, 'warn');
           } else {
             showToast(`${count} halaman PDF siap dibaca (mode hemat RAM).`, 'success');
@@ -960,8 +1076,15 @@
             loading: false,
             rendered: false
           }));
-          await activateDocument(pages, 0.72);
-          if (res.truncated) {
+          const resumedPage = await activateDocument(pages, 0.72, {
+            name: archiveFile.name,
+            kindLabel: isRar ? 'RAR' : 'ZIP',
+            size: archiveFile.size || 0,
+            fileHandles: archivePair && archivePair.handle ? [archivePair.handle] : null
+          });
+          if (resumedPage > 1) {
+            showToast(`Melanjutkan dari halaman ${resumedPage}/${pages.length}.`, 'success');
+          } else if (res.truncated) {
             showToast(`Maksimal ${MAX_PAGES} halaman. ${MAX_PAGES} halaman pertama siap dibaca!`, 'warn');
           } else {
             showToast(`${pages.length} halaman siap dibaca (resolusi asli, hemat RAM).`, 'success');
@@ -980,8 +1103,18 @@
             loading: false,
             rendered: false
           }));
-          await activateDocument(pages, 0.72);
-          if (truncated) {
+          const totalImgSize = picked.reduce((acc, f) => acc + (f.size || 0), 0);
+          const displayName = picked.length === 1 ? picked[0].name : `${picked[0].name} (+${picked.length - 1})`;
+          const pickedHandles = imagePairs.slice(0, MAX_PAGES).map(p => p.handle).filter(Boolean);
+          const resumedPage = await activateDocument(pages, 0.72, {
+            name: displayName,
+            kindLabel: 'IMG',
+            size: totalImgSize,
+            fileHandles: pickedHandles.length === picked.length ? pickedHandles : null
+          });
+          if (resumedPage > 1) {
+            showToast(`Melanjutkan dari halaman ${resumedPage}/${pages.length}.`, 'success');
+          } else if (truncated) {
             showToast(`Maksimal ${MAX_PAGES} halaman. ${MAX_PAGES} halaman pertama siap dibaca!`, 'warn');
           } else {
             showToast(`${pages.length} halaman siap dibaca (resolusi asli, hemat RAM).`, 'success');
@@ -1001,12 +1134,12 @@
     });
 
     el.dropzone.addEventListener('click', () => {
-      el.fileInput.click();
+      openFilePicker();
     });
 
     el.btnOpenFolder.addEventListener('click', () => {
       flashButtonYellow(el.btnOpenFolder, 700);
-      el.fileInput.click();
+      openFilePicker();
     });
 
     el.viewport.addEventListener('dragover', (e) => {
@@ -1072,6 +1205,7 @@
       const { pageNumber, totalPages, idx } = getCurrentVisibleSegment();
       state.currentPageIdx = idx;
       el.pageIndicator.textContent = `${pageNumber}/${totalPages}`;
+      scheduleSaveLibraryProgress(pageNumber);
     }
 
     let scrollSyncRaf = null;
@@ -1106,7 +1240,7 @@
       }, 0);
     }
 
-    function jumpToPage(pageNum) {
+    function jumpToPage(pageNum, opts = {}) {
       if (!state.image || !state.pages.length) {
         showToast('Upload file terlebih dahulu.', 'info');
         return;
@@ -1121,13 +1255,15 @@
       syncPageWindow(targetIdx);
 
       const y = Math.max(0, p.slotEl.offsetTop);
+      const behavior = opts.instant ? 'auto' : 'smooth';
       const target = getScrollTarget();
       if (target.type === 'element') {
-        el.viewport.scrollTo({ top: y, behavior: 'smooth' });
+        el.viewport.scrollTo({ top: y, behavior });
       } else {
-        window.scrollTo({ top: y, behavior: 'smooth' });
+        window.scrollTo({ top: y, behavior });
       }
       el.pageIndicator.textContent = `${targetNum}/${total}`;
+      saveLibraryProgressNow(targetNum);
       closeJumpPagePopover();
     }
 
@@ -1158,8 +1294,9 @@
     });
 
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !el.jumpPagePopover.classList.contains('hidden')) {
-        closeJumpPagePopover();
+      if (e.key === 'Escape') {
+        if (!el.libraryModal.classList.contains('hidden')) closeLibraryModal();
+        else if (!el.jumpPagePopover.classList.contains('hidden')) closeJumpPagePopover();
       }
     });
 
@@ -1321,6 +1458,475 @@
 
     window.addEventListener('resize', handleAutoFitResize, { passive: true });
     window.addEventListener('orientationchange', handleAutoFitResize, { passive: true });
+
+    // =========================================================================
+    // 7. LIBRARY (HEMAT PENYIMPANAN: COVER + METADATA + HALAMAN TERAKHIR)
+    // =========================================================================
+    const HAS_FSA_PICKER = typeof window.showOpenFilePicker === 'function';
+    const LIB_DB_NAME = 'fagra_reader_library_v1';
+
+    async function openFilePicker() {
+      if (HAS_FSA_PICKER) {
+        try {
+          const handles = await window.showOpenFilePicker({
+            multiple: true,
+            excludeAcceptAllOption: false,
+            types: [
+              {
+                description: 'Manga / Komik / Dokumen (PDF, ZIP, RAR, Gambar)',
+                accept: {
+                  'application/pdf': ['.pdf'],
+                  'application/zip': ['.zip', '.cbz'],
+                  'application/x-rar-compressed': ['.rar', '.cbr'],
+                  'image/*': ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.avif']
+                }
+              }
+            ]
+          });
+          if (!handles || !handles.length) return;
+          const files = await Promise.all(handles.map(h => h.getFile()));
+          await handleFiles(files, handles);
+          return;
+        } catch (err) {
+          if (err && err.name === 'AbortError') return;
+          // Jika diblokir sandbox/iframe atau error lain, fallback ke file input biasa
+          console.warn('File System Access API tidak tersedia di konteks ini, fallback ke input file:', err);
+        }
+      }
+      el.fileInput.click();
+    }
+
+    async function ensureHandleReadPermission(handle) {
+      if (!handle || typeof handle.queryPermission !== 'function') return false;
+      try {
+        const opts = { mode: 'read' };
+        if ((await handle.queryPermission(opts)) === 'granted') return true;
+        if ((await handle.requestPermission(opts)) === 'granted') return true;
+        return false;
+      } catch {
+        return false;
+      }
+    }
+
+    function updateLibraryModeUI() {
+      if (!el.libraryModeBadge || !el.libraryModeDesc) return;
+      if (HAS_FSA_PICKER) {
+        el.libraryModeBadge.textContent = 'Shortcut Asli';
+        el.libraryModeBadge.className = 'text-[10px] font-medium px-2 py-0.5 rounded-full bg-emerald-400/15 text-emerald-200 border border-emerald-400/35';
+        el.libraryModeDesc.textContent = 'Menyimpan shortcut izin akses ke file asli (0% duplikasi) + cover & halaman terakhir. Klik cover untuk langsung terbuka.';
+      } else {
+        el.libraryModeBadge.textContent = 'Mode Hemat (Fallback)';
+        el.libraryModeBadge.className = 'text-[10px] font-medium px-2 py-0.5 rounded-full bg-sky-400/15 text-sky-200 border border-sky-400/30';
+        el.libraryModeDesc.textContent = 'Browser ini belum mendukung shortcut file asli, jadi sementara memakai mode hemat: klik cover untuk memilih ulang file & langsung lanjut.';
+      }
+    }
+    const LIB_STORE = 'items';
+    const LIB_MAX_ITEMS = 60;
+    let libDbPromise = null;
+    let libSaveTimer = null;
+
+    function buildLibraryKey(name, totalPages, size) {
+      return `${String(name || 'Dokumen')}|${Number(totalPages) || 0}|${Number(size) || 0}`;
+    }
+
+    function openLibraryDB() {
+      if (!('indexedDB' in window)) return Promise.resolve(null);
+      if (libDbPromise) return libDbPromise;
+      libDbPromise = new Promise((resolve) => {
+        try {
+          const req = indexedDB.open(LIB_DB_NAME, 1);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains(LIB_STORE)) {
+              const store = db.createObjectStore(LIB_STORE, { keyPath: 'key' });
+              store.createIndex('updatedAt', 'updatedAt', { unique: false });
+            }
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => resolve(null);
+        } catch {
+          resolve(null);
+        }
+      });
+      return libDbPromise;
+    }
+
+    async function getLibraryItem(key) {
+      const db = await openLibraryDB();
+      if (!db || !key) return null;
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction(LIB_STORE, 'readonly');
+          const req = tx.objectStore(LIB_STORE).get(key);
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = () => resolve(null);
+        } catch {
+          resolve(null);
+        }
+      });
+    }
+
+    async function listLibraryItems() {
+      const db = await openLibraryDB();
+      if (!db) return [];
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction(LIB_STORE, 'readonly');
+          const req = tx.objectStore(LIB_STORE).getAll();
+          req.onsuccess = () => {
+            const items = Array.isArray(req.result) ? req.result : [];
+            items.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+            resolve(items);
+          };
+          req.onerror = () => resolve([]);
+        } catch {
+          resolve([]);
+        }
+      });
+    }
+
+    async function upsertLibraryItem(item) {
+      const db = await openLibraryDB();
+      if (!db || !item || !item.key) return;
+      const savedOk = await new Promise((resolve) => {
+        try {
+          const tx = db.transaction(LIB_STORE, 'readwrite');
+          tx.objectStore(LIB_STORE).put(item);
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => resolve(false);
+        } catch {
+          resolve(false);
+        }
+      });
+      if (!savedOk && item.fileHandles) {
+        // Fallback jika browser gagal menyimpan FileSystemFileHandle di IndexedDB
+        const { fileHandles, ...safeItem } = item;
+        await new Promise((resolve) => {
+          try {
+            const tx = db.transaction(LIB_STORE, 'readwrite');
+            tx.objectStore(LIB_STORE).put(safeItem);
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => resolve();
+          } catch {
+            resolve();
+          }
+        });
+      }
+      // Pangkas riwayat paling lama agar IndexedDB tetap sangat ringan
+      const all = await listLibraryItems();
+      if (all.length > LIB_MAX_ITEMS) {
+        const toRemove = all.slice(LIB_MAX_ITEMS);
+        await new Promise((resolve) => {
+          try {
+            const tx = db.transaction(LIB_STORE, 'readwrite');
+            const store = tx.objectStore(LIB_STORE);
+            toRemove.forEach((it) => store.delete(it.key));
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => resolve();
+          } catch {
+            resolve();
+          }
+        });
+      }
+    }
+
+    async function deleteLibraryItem(key) {
+      const db = await openLibraryDB();
+      if (!db || !key) return;
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction(LIB_STORE, 'readwrite');
+          tx.objectStore(LIB_STORE).delete(key);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+        } catch {
+          resolve();
+        }
+      });
+    }
+
+    async function clearLibraryItems() {
+      const db = await openLibraryDB();
+      if (!db) return;
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction(LIB_STORE, 'readwrite');
+          tx.objectStore(LIB_STORE).clear();
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+        } catch {
+          resolve();
+        }
+      });
+    }
+
+    function captureCoverDataUrl(imgEl) {
+      try {
+        if (!imgEl || !imgEl.naturalWidth || !imgEl.naturalHeight) return null;
+        const maxW = 240;
+        const scale = Math.min(1, maxW / imgEl.naturalWidth);
+        const w = Math.max(1, Math.round(imgEl.naturalWidth * scale));
+        const h = Math.max(1, Math.round(imgEl.naturalHeight * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(imgEl, 0, 0, w, h);
+        return canvas.toDataURL('image/jpeg', 0.72);
+      } catch {
+        return null;
+      }
+    }
+
+    function saveLibraryProgressNow(pageNumber) {
+      const meta = state.currentDocMeta;
+      if (!meta || !pageNumber) return;
+      clearTimeout(libSaveTimer);
+      getLibraryItem(meta.key).then((existing) => {
+        if (!existing) return;
+        const clamped = Math.max(1, Math.min(meta.totalPages, pageNumber));
+        if (existing.lastPage === clamped) return;
+        upsertLibraryItem({
+          ...existing,
+          lastPage: clamped,
+          updatedAt: Date.now()
+        });
+      });
+    }
+
+    function scheduleSaveLibraryProgress(pageNumber) {
+      if (!state.currentDocMeta) return;
+      clearTimeout(libSaveTimer);
+      libSaveTimer = setTimeout(() => {
+        saveLibraryProgressNow(pageNumber);
+      }, 1000);
+    }
+
+    function formatFileSize(bytes) {
+      const b = Number(bytes) || 0;
+      if (b <= 0) return '-';
+      if (b < 1024 * 1024) return `${(b / 1024).toFixed(0)} KB`;
+      return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+    }
+
+    function formatRelativeTime(ts) {
+      if (!ts) return '';
+      const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+      if (diffSec < 60) return 'Baru saja';
+      const diffMin = Math.floor(diffSec / 60);
+      if (diffMin < 60) return `${diffMin} mnt lalu`;
+      const diffHr = Math.floor(diffMin / 60);
+      if (diffHr < 24) return `${diffHr} jam lalu`;
+      const diffDay = Math.floor(diffHr / 24);
+      if (diffDay < 30) return `${diffDay} hr lalu`;
+      return new Date(ts).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' });
+    }
+
+    async function renderLibraryGrid() {
+      const items = await listLibraryItems();
+      el.libraryGrid.innerHTML = '';
+
+      if (!items.length) {
+        el.libraryEmpty.classList.remove('hidden');
+        el.libraryGrid.classList.add('hidden');
+        el.btnClearLibrary.classList.add('hidden');
+        el.btnClearLibrary.classList.remove('inline-flex');
+        if (window.lucide) lucide.createIcons();
+        return;
+      }
+
+      el.libraryEmpty.classList.add('hidden');
+      el.libraryGrid.classList.remove('hidden');
+      el.btnClearLibrary.classList.remove('hidden');
+      el.btnClearLibrary.classList.add('inline-flex');
+
+      const frag = document.createDocumentFragment();
+      items.forEach((item) => {
+        const total = Math.max(1, Number(item.totalPages) || 1);
+        const last = Math.max(1, Math.min(total, Number(item.lastPage) || 1));
+        const pct = Math.round((last / total) * 100);
+
+        const card = document.createElement('div');
+        card.className = 'group relative flex flex-col rounded-xl bg-[#091a30]/85 hover:bg-[#0e2645]/90 border border-sky-400/25 hover:border-[#ffd97d]/60 overflow-hidden transition cursor-pointer shadow-[0_8px_24px_rgba(0,0,0,0.35)]';
+        card.setAttribute('role', 'button');
+        card.setAttribute('tabindex', '0');
+        card.setAttribute('title', `Lanjutkan ${item.name} di halaman ${last}/${total}`);
+
+        const coverWrap = document.createElement('div');
+        coverWrap.className = 'relative aspect-[3/4] w-full bg-[#06101e] overflow-hidden flex items-center justify-center';
+
+        if (item.coverDataUrl) {
+          const img = document.createElement('img');
+          img.src = item.coverDataUrl;
+          img.alt = item.name;
+          img.loading = 'lazy';
+          img.className = 'w-full h-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.03]';
+          coverWrap.appendChild(img);
+        } else {
+          const icon = document.createElement('i');
+          icon.setAttribute('data-lucide', 'book-open');
+          icon.className = 'w-8 h-8 text-sky-400/50';
+          coverWrap.appendChild(icon);
+        }
+
+        const hasShortcut = Array.isArray(item.fileHandles) && item.fileHandles.length > 0;
+
+        const badgesWrap = document.createElement('div');
+        badgesWrap.className = 'absolute top-2 left-2 flex items-center gap-1 flex-wrap max-w-[calc(100%-3rem)]';
+
+        const kindBadge = document.createElement('span');
+        kindBadge.className = 'text-[9px] font-semibold tracking-wider px-1.5 py-0.5 rounded-md bg-[#06101e]/85 text-[#ffe89e] border border-[#ffd97d]/45 backdrop-blur-sm';
+        kindBadge.textContent = item.kindLabel || 'FILE';
+        badgesWrap.appendChild(kindBadge);
+
+        if (hasShortcut) {
+          const shortcutBadge = document.createElement('span');
+          shortcutBadge.className = 'inline-flex items-center gap-0.5 text-[9px] font-medium px-1.5 py-0.5 rounded-md bg-emerald-950/85 text-emerald-200 border border-emerald-400/45 backdrop-blur-sm';
+          shortcutBadge.title = 'Shortcut file asli tersimpan (0% duplikasi)';
+          const linkIcon = document.createElement('i');
+          linkIcon.setAttribute('data-lucide', 'link-2');
+          linkIcon.className = 'w-2.5 h-2.5';
+          shortcutBadge.appendChild(linkIcon);
+          const sTxt = document.createElement('span');
+          sTxt.textContent = 'Shortcut';
+          shortcutBadge.appendChild(sTxt);
+          badgesWrap.appendChild(shortcutBadge);
+        }
+        coverWrap.appendChild(badgesWrap);
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'absolute top-2 right-2 p-1.5 rounded-lg bg-[#06101e]/80 hover:bg-rose-500/80 text-sky-100/90 hover:text-white border border-sky-300/25 hover:border-rose-300/60 transition cursor-pointer backdrop-blur-sm';
+        delBtn.setAttribute('aria-label', `Hapus ${item.name}`);
+        delBtn.setAttribute('title', 'Hapus dari riwayat');
+        const delIcon = document.createElement('i');
+        delIcon.setAttribute('data-lucide', 'trash-2');
+        delIcon.className = 'w-3.5 h-3.5';
+        delBtn.appendChild(delIcon);
+        delBtn.addEventListener('click', async (ev) => {
+          ev.stopPropagation();
+          await deleteLibraryItem(item.key);
+          await renderLibraryGrid();
+          showToast('Item dihapus dari Library.', 'info');
+        });
+        coverWrap.appendChild(delBtn);
+
+        const progTrack = document.createElement('div');
+        progTrack.className = 'absolute bottom-0 inset-x-0 h-1 bg-[#06101e]/85';
+        const progBar = document.createElement('div');
+        progBar.className = 'h-full bg-gradient-to-r from-sky-400 via-cyan-300 to-[#ffd97d]';
+        progBar.style.width = `${pct}%`;
+        progTrack.appendChild(progBar);
+        coverWrap.appendChild(progTrack);
+
+        const meta = document.createElement('div');
+        meta.className = 'p-2.5 flex flex-col gap-1 min-w-0';
+
+        const title = document.createElement('div');
+        title.className = 'text-[11px] sm:text-xs font-medium text-sky-50 leading-snug line-clamp-2 break-words';
+        title.textContent = item.name || 'Dokumen';
+        meta.appendChild(title);
+
+        const sub = document.createElement('div');
+        sub.className = 'flex items-center justify-between gap-2 text-[10px] text-sky-200/75';
+        const pageSpan = document.createElement('span');
+        pageSpan.className = 'font-medium text-[#ffe89e] tabular-nums';
+        pageSpan.textContent = `Hal ${last}/${total}`;
+        const timeSpan = document.createElement('span');
+        timeSpan.className = 'truncate';
+        timeSpan.textContent = formatRelativeTime(item.updatedAt);
+        sub.appendChild(pageSpan);
+        sub.appendChild(timeSpan);
+        meta.appendChild(sub);
+
+        const sizeLine = document.createElement('div');
+        sizeLine.className = 'text-[9.5px] text-sky-300/55';
+        sizeLine.textContent = formatFileSize(item.size);
+        meta.appendChild(sizeLine);
+
+        const handlePick = async () => {
+          state.pendingResume = { key: item.key, name: item.name, lastPage: last };
+          if (hasShortcut) {
+            try {
+              const allowed = [];
+              for (const h of item.fileHandles) {
+                const ok = await ensureHandleReadPermission(h);
+                allowed.push(ok);
+              }
+              if (allowed.every(Boolean)) {
+                closeLibraryModal();
+                showToast(`Membuka "${item.name}" dari shortcut...`, 'info');
+                const files = await Promise.all(item.fileHandles.map(h => h.getFile()));
+                await handleFiles(files, item.fileHandles);
+                return;
+              }
+              closeLibraryModal();
+              showToast(`Izin akses belum diberikan. Silakan pilih ulang "${item.name}".`, 'warn');
+              openFilePicker();
+              return;
+            } catch (err) {
+              console.warn('Gagal membuka dari shortcut:', err);
+              closeLibraryModal();
+              showToast(`File asli mungkin dipindahkan atau dihapus. Pilih ulang "${item.name}".`, 'warn');
+              openFilePicker();
+              return;
+            }
+          }
+          closeLibraryModal();
+          showToast(`Pilih "${item.name}" untuk lanjut ke halaman ${last}.`, 'info');
+          openFilePicker();
+        };
+
+        card.addEventListener('click', handlePick);
+        card.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter' || ev.key === ' ') {
+            ev.preventDefault();
+            handlePick();
+          }
+        });
+
+        card.appendChild(coverWrap);
+        card.appendChild(meta);
+        frag.appendChild(card);
+      });
+
+      el.libraryGrid.appendChild(frag);
+      if (window.lucide) lucide.createIcons();
+    }
+
+    async function openLibraryModal() {
+      updateLibraryModeUI();
+      closeJumpPagePopover();
+      el.libraryModal.classList.remove('hidden');
+      el.libraryModal.classList.add('flex');
+      el.btnOpenLibrary.className = ICON_BTN_YELLOW;
+      el.btnOpenLibrary.setAttribute('aria-expanded', 'true');
+      await renderLibraryGrid();
+    }
+
+    function closeLibraryModal() {
+      el.libraryModal.classList.add('hidden');
+      el.libraryModal.classList.remove('flex');
+      el.btnOpenLibrary.className = ICON_BTN_BLUE;
+      el.btnOpenLibrary.setAttribute('aria-expanded', 'false');
+    }
+
+    el.btnOpenLibrary.addEventListener('click', () => {
+      if (el.libraryModal.classList.contains('hidden')) openLibraryModal();
+      else closeLibraryModal();
+    });
+
+    el.btnCloseLibrary.addEventListener('click', closeLibraryModal);
+
+    el.libraryModal.addEventListener('click', (e) => {
+      if (e.target === el.libraryModal) closeLibraryModal();
+    });
+
+    el.btnClearLibrary.addEventListener('click', async () => {
+      await clearLibraryItems();
+      await renderLibraryGrid();
+      showToast('Semua riwayat Library telah dihapus.', 'info');
+    });
 
     // Initialize
     // Register PWA Service Worker

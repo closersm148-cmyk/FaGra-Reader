@@ -11,3 +11,5 @@ Pembaca manga & komik berbasis web (PWA) yang ringan, hemat RAM, dan bisa di-ins
 
 ## Cara Deploy ke GitHub Pages
 Upload **semua** isi folder ini (`index.html`, `manifest.json`, `sw.js`, folder `icons/`, dan `README.md`) ke root repositori GitHub, lalu aktifkan **Settings → Pages → Branch: `main` / `/ (root)`**.
+
+- **Library (Hemat Penyimpanan)**: Menyimpan cover thumbnail + metadata + halaman terakhir secara lokal via IndexedDB tanpa menduplikasi file asli.
