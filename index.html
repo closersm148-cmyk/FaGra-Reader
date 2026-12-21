@@ -452,11 +452,14 @@
     // 1. APPLICATION STATE
     // =========================================================================
     const MAX_PAGES = 1000;
-    const WINDOW_RADIUS = 5; // Render aktif ±5 halaman di sekitar layar (maks ~11 halaman di RAM)
+    const WINDOW_RADIUS = 3; // Render aktif ±3 halaman di sekitar layar (maks ~7 halaman di RAM, loading lebih cepat)
     const state = {
       pages: [],      // [{ kind: 'blob'|'pdf', blob?, pageNum?, aspectRatio, url, slotEl, imgEl, loading, rendered }]
       segments: [],   // alias length untuk indikator halaman
       pdfDoc: null,
+      pdfUrl: null,
+      pdfRenderQueue: [],
+      pdfRendering: false,
       pdfSessionId: 0,
       currentPageIdx: 0,
       image: null,    // truthy bila ada dokumen dimuat
@@ -563,20 +566,15 @@
 
     async function extractZipImages(file) {
       if (!window.JSZip) throw new Error('Library JSZip belum siap.');
+      showToast('Membaca daftar halaman ZIP...', 'info');
       const zip = await JSZip.loadAsync(file);
       const entries = Object.values(zip.files)
         .filter(entry => !entry.dir && isImageFileName(entry.name))
         .sort((a, b) => naturalSortNames(a.name, b.name));
       const truncated = entries.length > MAX_PAGES;
       const picked = entries.slice(0, MAX_PAGES);
-      const items = [];
-      for (let i = 0; i < picked.length; i++) {
-        const entry = picked[i];
-        if (i % 15 === 0) showToast(`Mengekstrak ZIP (${i + 1}/${picked.length})...`, 'info');
-        const blob = await entry.async('blob');
-        const typedBlob = blob.type ? blob : new Blob([blob], { type: guessImageMime(entry.name) });
-        items.push({ name: entry.name, blob: typedBlob });
-      }
+      // Lazy: jangan ekstrak semua blob di awal agar file terbuka instan!
+      const items = picked.map(entry => ({ name: entry.name, entry }));
       return { items, truncated };
     }
 
@@ -636,10 +634,16 @@
       for (let i = 0; i < state.pages.length; i++) {
         unmountPage(i);
       }
+      state.pdfRenderQueue = [];
+      state.pdfRendering = false;
       if (state.pdfDoc) {
         try { state.pdfDoc.cleanup && state.pdfDoc.cleanup(); } catch (e) {}
         try { state.pdfDoc.destroy && state.pdfDoc.destroy(); } catch (e) {}
         state.pdfDoc = null;
+      }
+      if (state.pdfUrl) {
+        try { URL.revokeObjectURL(state.pdfUrl); } catch (e) {}
+        state.pdfUrl = null;
       }
       state.pages = [];
       state.segments = [];
@@ -662,7 +666,7 @@
 
       await page.render({ canvasContext: cctx, viewport }).promise;
       const blob = await new Promise((resolve, reject) => {
-        canvas.toBlob((b) => (b ? resolve(b) : reject(new Error(`Gagal merender halaman ${pageNum}`))), 'image/jpeg', 0.92);
+        canvas.toBlob((b) => (b ? resolve(b) : reject(new Error(`Gagal merender halaman ${pageNum}`))), 'image/jpeg', 0.88);
       });
       const ratio = viewport.width / Math.max(1, viewport.height);
       canvas.width = 0;
@@ -671,7 +675,66 @@
       return { blob, ratio };
     }
 
-    async function mountPage(idx, sessionId) {
+    function displayImageUrl(p, url, sessionId, updateRatio = true) {
+      return new Promise((resolve) => {
+        p.imgEl.onload = () => {
+          if (sessionId !== state.pdfSessionId || !p.imgEl || p.url !== url) { resolve(); return; }
+          if (updateRatio) {
+            const nw = p.imgEl.naturalWidth || 1;
+            const nh = p.imgEl.naturalHeight || 1;
+            p.aspectRatio = nw / nh;
+            if (p.slotEl) p.slotEl.style.aspectRatio = `${nw} / ${nh}`;
+          }
+          p.imgEl.classList.remove('opacity-0', 'invisible');
+          p.imgEl.classList.add('opacity-100');
+          if (p.placeholderEl) p.placeholderEl.classList.add('hidden');
+          p.rendered = true;
+          p.loading = false;
+          resolve();
+        };
+        p.imgEl.onerror = () => {
+          p.loading = false;
+          resolve();
+        };
+        p.imgEl.src = url;
+      });
+    }
+
+    async function processPdfQueue(sessionId) {
+      if (state.pdfRendering) return;
+      state.pdfRendering = true;
+      try {
+        while (state.pdfRenderQueue.length && sessionId === state.pdfSessionId && state.pdfDoc) {
+          // Selalu prioritaskan halaman yang paling dekat dengan posisi scroll aktif
+          state.pdfRenderQueue.sort((a, b) => Math.abs(a - state.currentPageIdx) - Math.abs(b - state.currentPageIdx));
+          const idx = state.pdfRenderQueue.shift();
+          const p = state.pages[idx];
+          if (!p || p.rendered || p.url || !isIndexInWindow(idx, state.currentPageIdx)) {
+            if (p) p.loading = false;
+            continue;
+          }
+          try {
+            const { blob, ratio } = await renderPdfPageToBlob(state.pdfDoc, p.pageNum);
+            if (sessionId !== state.pdfSessionId || !isIndexInWindow(idx, state.currentPageIdx)) {
+              p.loading = false;
+              continue;
+            }
+            const url = URL.createObjectURL(blob);
+            p.url = url;
+            p.aspectRatio = ratio;
+            if (p.slotEl) p.slotEl.style.aspectRatio = `${ratio}`;
+            await displayImageUrl(p, url, sessionId, false);
+          } catch (err) {
+            p.loading = false;
+            console.error(err);
+          }
+        }
+      } finally {
+        state.pdfRendering = false;
+      }
+    }
+
+    async function mountPage(idx, sessionId, immediate = false) {
       const p = state.pages[idx];
       if (!p || p.rendered || p.loading || p.url) return;
       if (sessionId !== state.pdfSessionId) return;
@@ -680,57 +743,31 @@
       try {
         if (p.kind === 'blob') {
           const url = URL.createObjectURL(p.blob);
-          if (sessionId !== state.pdfSessionId) {
-            URL.revokeObjectURL(url);
-            return;
-          }
+          if (sessionId !== state.pdfSessionId) { URL.revokeObjectURL(url); p.loading = false; return; }
           p.url = url;
-          await new Promise((resolve) => {
-            p.imgEl.onload = () => {
-              if (sessionId !== state.pdfSessionId || !p.imgEl || p.url !== url) { resolve(); return; }
-              const nw = p.imgEl.naturalWidth || 1;
-              const nh = p.imgEl.naturalHeight || 1;
-              p.aspectRatio = nw / nh;
-              if (p.slotEl) p.slotEl.style.aspectRatio = `${nw} / ${nh}`;
-              p.imgEl.classList.remove('opacity-0', 'invisible');
-              p.imgEl.classList.add('opacity-100');
-              if (p.placeholderEl) p.placeholderEl.classList.add('hidden');
-              p.rendered = true;
-              p.loading = false;
-              resolve();
-            };
-            p.imgEl.onerror = () => {
-              p.loading = false;
-              resolve();
-            };
-            p.imgEl.src = url;
-          });
+          await displayImageUrl(p, url, sessionId, true);
+        } else if (p.kind === 'zip' && p.entry) {
+          const rawBlob = await p.entry.async('blob');
+          if (sessionId !== state.pdfSessionId || !isIndexInWindow(idx, state.currentPageIdx)) { p.loading = false; return; }
+          const typedBlob = rawBlob.type ? rawBlob : new Blob([rawBlob], { type: guessImageMime(p.name) });
+          const url = URL.createObjectURL(typedBlob);
+          p.url = url;
+          await displayImageUrl(p, url, sessionId, true);
         } else if (p.kind === 'pdf' && state.pdfDoc) {
-          const { blob, ratio } = await renderPdfPageToBlob(state.pdfDoc, p.pageNum);
-          if (sessionId !== state.pdfSessionId || !isIndexInWindow(idx, state.currentPageIdx)) {
-            p.loading = false;
-            return;
+          if (immediate) {
+            const { blob, ratio } = await renderPdfPageToBlob(state.pdfDoc, p.pageNum);
+            if (sessionId !== state.pdfSessionId) { p.loading = false; return; }
+            const url = URL.createObjectURL(blob);
+            p.url = url;
+            p.aspectRatio = ratio;
+            if (p.slotEl) p.slotEl.style.aspectRatio = `${ratio}`;
+            await displayImageUrl(p, url, sessionId, false);
+          } else {
+            if (!state.pdfRenderQueue.includes(idx)) {
+              state.pdfRenderQueue.push(idx);
+            }
+            processPdfQueue(sessionId);
           }
-          const url = URL.createObjectURL(blob);
-          p.url = url;
-          p.aspectRatio = ratio;
-          if (p.slotEl) p.slotEl.style.aspectRatio = `${ratio}`;
-          await new Promise((resolve) => {
-            p.imgEl.onload = () => {
-              if (sessionId !== state.pdfSessionId || !p.imgEl || p.url !== url) { resolve(); return; }
-              p.imgEl.classList.remove('opacity-0', 'invisible');
-              p.imgEl.classList.add('opacity-100');
-              if (p.placeholderEl) p.placeholderEl.classList.add('hidden');
-              p.rendered = true;
-              p.loading = false;
-              resolve();
-            };
-            p.imgEl.onerror = () => {
-              p.loading = false;
-              resolve();
-            };
-            p.imgEl.src = url;
-          });
         }
       } catch (err) {
         p.loading = false;
@@ -756,6 +793,7 @@
           }
         }
       }
+      state.pdfRenderQueue = state.pdfRenderQueue.filter(i => i >= minIdx && i <= maxIdx);
       // Prioritaskan halaman aktif dulu, lalu tetangga terdekat
       mountPage(c, sessionId);
       for (let d = 1; d <= WINDOW_RADIUS; d++) {
@@ -828,7 +866,7 @@
 
       // Siapkan halaman 1 terlebih dahulu agar langsung tampil tanpa jeda kosong
       if (state.pages.length) {
-        await mountPage(0, state.pdfSessionId);
+        await mountPage(0, state.pdfSessionId, true);
       }
       syncPageWindow(0);
       updatePageIndicator();
@@ -851,9 +889,14 @@
           }
           pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
           showToast('Membaca file PDF...', 'info');
-          const arrayBuffer = await pdfFile.arrayBuffer();
           cleanupCurrentDocument();
-          const pdfDoc = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+          const pdfUrl = URL.createObjectURL(pdfFile);
+          state.pdfUrl = pdfUrl;
+          const pdfDoc = await pdfjsLib.getDocument({
+            url: pdfUrl,
+            disableAutoFetch: true,
+            disableStream: false
+          }).promise;
           const total = pdfDoc.numPages || 0;
           if (!total) {
             showToast('Tidak ditemukan halaman di dalam file PDF.', 'warn');
@@ -897,7 +940,17 @@
             return;
           }
           cleanupCurrentDocument();
-          const pages = res.items.map(item => ({
+          const pages = res.items.map(item => item.entry ? ({
+            kind: 'zip',
+            entry: item.entry,
+            name: item.name,
+            aspectRatio: 0.72,
+            url: null,
+            slotEl: null,
+            imgEl: null,
+            loading: false,
+            rendered: false
+          }) : ({
             kind: 'blob',
             blob: item.blob,
             aspectRatio: 0.72,
